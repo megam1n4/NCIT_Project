@@ -1,1 +1,0 @@
-ngrok http --url=pvamu-ncit.ngrok.app 8090
