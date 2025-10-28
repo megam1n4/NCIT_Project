@@ -1,5 +1,5 @@
 This repository contains the protoype software system for the monitoring of on-site IoT sensors to detect changes in structural integrity of sloped embankments.
-Domain: https://readings.pvamu-ncit-iot.com/
+Domain: pvamu-ncit.ngrok.app
 
 More on the scope of the project:
 https://rip.trb.org/View/2244371
