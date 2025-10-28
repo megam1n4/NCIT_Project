@@ -1,0 +1,19 @@
+# Ignore environment variables
+credentials.env
+
+# Ignore Python cache files
+*.pyc
+__pycache__/
+
+# ngrok file avoided
+ngrok.exe
+
+# saved ML model cache files
+ML/saved_models/*
+
+json/
+
+file_architecture.txt
+ngrok_command.txt
+ngrok.exe
+

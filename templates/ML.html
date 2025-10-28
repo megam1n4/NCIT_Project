@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ML Model Performance</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.7.1"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0"></script>
+
+    <style>
+        body {
+            background-color: #f0f2f5;
+            color: #333;
+        }
+        .navbar {
+            margin-bottom: 20px;
+        }
+        .navbar-brand {
+            margin: 0 auto;
+            text-align: center;
+        }
+        .card {
+            margin-bottom: 20px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        .chart-container {
+            position: relative;
+            height: 300px;
+            width: 100%;
+            margin-bottom: 20px;
+        }
+        .table-responsive {
+            margin-top: 15px;
+        }
+        .table thead th {
+            background-color: #e9ecef;
+        }
+        .no-data-ml, .loading-ml {
+            text-align: center;
+            font-size: 1.2rem;
+            color: #777;
+            margin-top: 50px;
+        }
+        .metric-value {
+            font-weight: bold;
+            color: #0d6efd;
+        }
+        .progress-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-top: 20px;
+        }
+        .progress {
+            width: 80%;
+            height: 25px;
+            margin-bottom: 10px;
+        }
+        .loading-ml.bar-complete .spinner-border {
+            display: none;
+        }
+        .roc-curve-img {
+            max-width: 400px;
+            height: auto;
+            margin-top: 20px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+        <div class="container-fluid">
+            <a class="navbar-brand" href="#">ML Model Performance Insights</a>
+            <div class="d-flex">
+                <a href="/" class="btn btn-light">Go to UI Page</a>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mt-4">
+        <h2 class="text-center mb-4">Landslide Prediction Model Performance</h2>
+
+        <div class="d-flex justify-content-center mb-4">
+            <button id="runMlButton" class="btn btn-success btn-lg" 
+                {% if not enable_ml_button %}disabled{% endif %}
+                title="{{ ml_status_message }}">
+                Run ML Models
+            </button>
+        </div>
+        
+        <div id="mlStatusMessageContainer">
+            {% if ml_status_message %}
+            <div class="alert alert-info text-center" role="alert">
+                {{ ml_status_message }}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="loading-ml" id="mlLoading" style="display:none;">
+            <div class="progress-area">
+                <div class="progress" role="progressbar" aria-label="ML Model Progress" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" id="mlProgressBar">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 0%"></div>
+                </div>
+                <p class="mt-2" id="loadingText">Running ML models...</p>
+                 <div class="spinner-border text-primary mt-3" role="status">
+                    <span class="visually-hidden">Running...</span>
+                 </div>
+            </div>
+        </div>
+
+        <div id="mlContent" style="display: none;">
+            <ul class="nav nav-tabs" id="mlTab" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="rf-tab" data-bs-toggle="tab" data-bs-target="#rf-tab-pane" type="button" role="tab" aria-controls="rf-tab-pane" aria-selected="true">Random Forest</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="lstm-tab" data-bs-toggle="tab" data-bs-target="#lstm-tab-pane" type="button" role="tab" aria-controls="lstm-tab-pane" aria-selected="false">LSTM</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="svm-tab" data-bs-toggle="tab" data-bs-target="#svm-tab-pane" type="button" role="tab" aria-controls="svm-tab-pane" aria-selected="false">SVM</button>
+                </li>
+            </ul>
+            <div class="tab-content" id="mlTabContent">
+                <div class="tab-pane fade show active" id="rf-tab-pane" role="tabpanel" aria-labelledby="rf-tab" tabindex="0">
+                    <div id="rfChartsContainer" class="mt-4"></div>
+                </div>
+                <div class="tab-pane fade" id="lstm-tab-pane" role="tabpanel" aria-labelledby="lstm-tab" tabindex="0">
+                    <div id="lstmChartsContainer" class="mt-4"></div>
+                </div>
+                <div class="tab-pane fade" id="svm-tab-pane" role="tabpanel" aria-labelledby="svm-tab" tabindex="0">
+                    <div id="svmChartsContainer" class="mt-4"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="no-data-ml" id="mlNoData" style="display:none;">No ML Data Available. Please click "Run ML Model First".</div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let pollInterval;
+        const chartInstances = {};
+
+        document.addEventListener("DOMContentLoaded", function() {
+            checkMlStatusAndInitialize();
+            document.getElementById('runMlButton')?.addEventListener('click', runMlModel);
+
+            const mlTabs = document.getElementById('mlTab');
+            if (mlTabs) {
+                mlTabs.addEventListener('shown.bs.tab', async function (event) {
+                    const activeTabId = event.target.id;
+                    const modelName = activeTabId.split('-')[0];
+                    await fetchMLResults(modelName);
+                });
+            }
+        });
+
+        async function checkMlStatusAndInitialize() {
+            try {
+                const response = await fetch('/get_ml_status');
+                const statusData = await response.json();
+                
+                if (statusData.status === 'running') {
+                    showLoadingUI(statusData);
+                    startPollingForStatus();
+                } else {
+                    document.getElementById('mlLoading').style.display = 'none';
+                    document.getElementById('mlContent').style.display = 'block';
+                    fetchAndDisplayAllResults();
+                }
+            } catch (error) {
+                console.error("Error checking initial ML status:", error);
+                document.getElementById('mlLoading').style.display = 'none';
+                document.getElementById('mlContent').style.display = 'block';
+                fetchAndDisplayAllResults();
+            }
+        }
+
+        function showLoadingUI(statusData) {
+            document.getElementById('runMlButton').disabled = true;
+            document.getElementById('mlContent').style.display = 'none';
+            document.getElementById('mlNoData').style.display = 'none';
+            document.getElementById('mlStatusMessageContainer').innerHTML = '';
+            
+            const mlLoadingElement = document.getElementById('mlLoading');
+            if (mlLoadingElement) {
+                mlLoadingElement.style.display = 'block';
+                mlLoadingElement.classList.remove('bar-complete');
+            }
+            updateProgressBar(statusData);
+        }
+
+        function updateProgressBar(statusData) {
+            const progressBar = document.getElementById('mlProgressBar')?.querySelector('.progress-bar');
+            const loadingTextElement = document.getElementById('loadingText');
+
+            if (progressBar) {
+                const progress = statusData.progress || 0;
+                progressBar.style.width = progress + '%';
+                progressBar.setAttribute('aria-valuenow', progress);
+                
+                if (statusData.status === 'running') {
+                    progressBar.classList.add('progress-bar-animated', 'progress-bar-striped');
+                } else {
+                    progressBar.classList.remove('progress-bar-animated', 'progress-bar-striped');
+                }
+            }
+            if (loadingTextElement) {
+                loadingTextElement.textContent = statusData.message || "Running ML models...";
+            }
+        }
+
+        async function startPollingForStatus() {
+            pollInterval = setInterval(async () => {
+                try {
+                    const response = await fetch('/get_ml_status');
+                    const statusData = await response.json();
+                    updateProgressBar(statusData);
+                    
+                    if (statusData.status === 'completed' || statusData.status === 'error') {
+                        clearInterval(pollInterval);
+                        
+                        const mlLoadingElement = document.getElementById('mlLoading');
+                        if (mlLoadingElement) {
+                            mlLoadingElement.classList.remove('bar-complete');
+                        }
+                        
+                        if (statusData.status === 'completed') {
+                            const loadingTextElement = document.getElementById('loadingText');
+                            if (loadingTextElement) {
+                                loadingTextElement.textContent = "ML models completed! Reloading page...";
+                            }
+                            setTimeout(() => {
+                                window.location.reload();
+                            }, 2000);
+                        } else {
+                            alert('Error running ML model: ' + statusData.message);
+                            document.getElementById('mlLoading').style.display = 'none';
+                            document.getElementById('runMlButton').disabled = false;
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error polling ML status:', error);
+                    clearInterval(pollInterval);
+                    alert('An error occurred while checking ML status.');
+                    document.getElementById('mlLoading').style.display = 'none';
+                    document.getElementById('runMlButton').disabled = false;
+                }
+            }, 3000);
+        }
+
+        async function runMlModel() {
+            try {
+                const response = await fetch('/run_ml_model_async', { method: 'POST' });
+                const result = await response.json();
+
+                if (response.status === 200 && result.status === 'success') {
+                    console.log(result.message);
+                    showLoadingUI({ status: 'running', progress: 0, message: result.message });
+                    startPollingForStatus();
+                } else {
+                    alert('Failed to start ML model: ' + result.message);
+                    document.getElementById('runMlButton').disabled = false;
+                }
+            } catch (error) {
+                console.error('Error sending request to run ML model:', error);
+                alert('An error occurred while trying to start the ML model.');
+                document.getElementById('runMlButton').disabled = false;
+            }
+        }
+        
+        async function fetchAndDisplayAllResults() {
+            const activeTab = document.querySelector('#mlTab button.active');
+            if (activeTab) {
+                const modelName = activeTab.id.split('-')[0];
+                await fetchMLResults(modelName);
+            }
+        }
+
+        async function fetchMLResults(modelName) {
+            const resultsContainerId = `${modelName}ChartsContainer`;
+            const resultsContainer = document.getElementById(resultsContainerId);
+            if (!resultsContainer) return;
+            resultsContainer.innerHTML = '';
+            
+            const noDataMlElement = document.getElementById('mlNoData');
+
+            try {
+                const response = await fetch(`/get_ml_results?model=${modelName.toUpperCase()}`);
+                if (!response.ok) {
+                    const error = await response.json();
+                    if (noDataMlElement) noDataMlElement.style.display = 'block';
+                    console.error('Error fetching ML results:', error.error);
+                    return;
+                }
+                const data = await response.json();
+                if (Object.keys(data).length === 0) {
+                    if (noDataMlElement) noDataMlElement.style.display = 'block';
+                    return;
+                }
+                
+                if (noDataMlElement) noDataMlElement.style.display = 'none';
+                displayMLResults(data, resultsContainerId);
+
+            } catch (error) {
+                console.error('Failed to fetch ML results:', error);
+                if (noDataMlElement) noDataMlElement.style.display = 'block';
+            }
+        }
+
+        function displayMLResults(results, containerId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+            container.innerHTML = '';
+
+            for (const modelName in results) {
+                const safeModelName = String(modelName || 'unknown_model');
+                const modelData = results[modelName];
+                const modelCard = document.createElement('div');
+                modelCard.className = 'card mb-4';
+                modelCard.innerHTML = `
+                    <div class="card-header bg-primary text-white">
+                        <h4 class="mb-0">${safeModelName} Performance</h4>
+                    </div>
+                    <div class="card-body">
+                        <div class="chart-container">
+                            <canvas id="${safeModelName.replace(/\s/g, '')}MetricsChart"></canvas>
+                        </div>
+                        <h5 class="mt-4">Detailed Metrics by Forecast Horizon:</h5>
+                        <div class="accordion" id="${safeModelName.replace(/\s/g, '')}Accordion"></div>
+                    </div>
+                `;
+                container.appendChild(modelCard);
+
+                renderMetricsChart(safeModelName, modelData);
+                renderDetailedMetrics(safeModelName, modelData, modelData.roc_curves);
+            }
+        }
+
+        function renderMetricsChart(modelName, modelData) {
+            const chartId = `${modelName.replace(/\s/g, '')}MetricsChart`;
+            const ctx = document.getElementById(chartId)?.getContext('2d');
+            if (!ctx) return; 
+
+            if (chartInstances[chartId]) {
+                chartInstances[chartId].destroy();
+            }
+
+            const labels = Object.keys(modelData).filter(key => key !== 'roc_curves');
+            const accuracyData = labels.map(horizon => modelData[horizon].accuracy);
+            const precisionData = labels.map(horizon => modelData[horizon].precision_macro);
+            const f1Data = labels.map(horizon => modelData[horizon].f1_macro);
+
+            chartInstances[chartId] = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: 'Accuracy',
+                            data: accuracyData,
+                            backgroundColor: 'rgba(75, 192, 192, 0.6)',
+                            borderColor: 'rgba(75, 192, 192, 1)',
+                            borderWidth: 1
+                        },
+                        {
+                            label: 'Precision (Macro Avg)',
+                            data: precisionData,
+                            backgroundColor: 'rgba(153, 102, 255, 0.6)',
+                            borderColor: 'rgba(153, 102, 255, 1)',
+                            borderWidth: 1
+                        },
+                        {
+                            label: 'F1-Score (Macro Avg)',
+                            data: f1Data,
+                            backgroundColor: 'rgba(255, 159, 64, 0.6)',
+                            borderColor: 'rgba(255, 159, 64, 1)',
+                            borderWidth: 1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: `${modelName} Performance Metrics Across Horizons`
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 1.0,
+                            title: {
+                                display: true,
+                                text: 'Score'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderDetailedMetrics(modelName, modelData, roc_curves) {
+            const accordionContainer = document.getElementById(`${modelName.replace(/\s/g, '')}Accordion`);
+            if (!accordionContainer) return; 
+
+            for (const horizon in modelData) {
+                if (horizon === 'roc_curves') continue;
+                const horizonData = modelData[horizon];
+                const collapseId = `${modelName.replace(/\s/g, '')}${horizon.replace(/\s/g, '')}Collapse`;
+                const headingId = `${modelName.replace(/\s/g, '')}${horizon.replace(/\s/g, '')}Heading`;
+
+                const rocImageFile = roc_curves[horizon];
+                let rocImageHtml = '';
+                if (rocImageFile) {
+                    const filename = rocImageFile.split('/').pop();
+                    const imageUrl = `/json/plots/${filename}`;
+                    rocImageHtml = `
+                        <h6>ROC Curve:</h6>
+                        <img src="${imageUrl}" alt="ROC Curve for ${modelName} - ${horizon}" class="roc-curve-img">
+                    `;
+                }
+                
+                const item = document.createElement('div');
+                item.className = 'accordion-item';
+                item.innerHTML = `
+                    <h2 class="accordion-header" id="${headingId}">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
+                            ${horizon}
+                        </button>
+                    </h2>
+                    <div id="${collapseId}" class="accordion-collapse collapse" aria-labelledby="${headingId}" data-bs-parent="#${modelName.replace(/\s/g, '')}Accordion"> 
+                        <div class="accordion-body">
+                            <h6>Overall Metrics:</h6>
+                            <ul>
+                                <li>Accuracy: <span class="metric-value">${horizonData.accuracy ? horizonData.accuracy.toFixed(4) : 'N/A'}</span></li>
+                                <li>Precision (Macro Avg): <span class="metric-value">${horizonData.precision_macro ? horizonData.precision_macro.toFixed(4) : 'N/A'}</span></li>
+                                <li>F1-Score (Macro Avg): <span class="metric-value">${horizonData.f1_macro ? horizonData.f1_macro.toFixed(4) : 'N/A'}</span></li>
+                                <li>AUC (Macro Avg): <span class="metric-value">${horizonData.auc_macro ? horizonData.auc_macro.toFixed(4) : 'N/A'}</span></li>
+                            </ul>
+
+                            <h6>Confusion Matrix:</h6>
+                            <div class="table-responsive">
+                                ${createConfusionMatrixTable(horizonData.confusion_matrix, horizonData.classification_report)}
+                            </div>
+                            
+                            ${rocImageHtml}
+
+                            ${horizonData.first_10_hour_predictions ? `
+                            <h6>First 10 Hour-wise Predictions:</h6>
+                            <ol>
+                                ${horizonData.first_10_hour_predictions.map(p => `<li>Hour ${p.hour}: Predicted warning: <strong>${p.predicted_warning}</strong></li>`).join('')}
+                            </ol>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+                accordionContainer.appendChild(item);
+            }
+        }
+
+        function createConfusionMatrixTable(matrix, classification_report) {
+            if (!matrix || matrix.length === 0) return '<p>No confusion matrix data.</p>';
+
+            const classes = Object.keys(classification_report).filter(k => k !== 'accuracy' && k !== 'macro avg' && k !== 'weighted avg' && k !== 'support');
+            if (classes.length === 0) {
+                classes.push(...Array.from({length: matrix.length}, (_, i) => `Class ${i}`));
+            }
+
+            let tableHtml = `<table class="table table-bordered table-sm text-center">`;
+            
+            tableHtml += `<thead><tr><th></th><th colspan="${classes.length}">Predicted</th></tr><tr><th>Actual</th>`;
+            classes.forEach(cls => {
+                tableHtml += `<th>${cls}</th>`;
+            });
+            tableHtml += `</tr></thead>`;
+
+            tableHtml += `<tbody>`;
+            matrix.forEach((row, rowIndex) => {
+                tableHtml += `<tr><th scope="row">${classes[rowIndex]}</th>`;
+                row.forEach(cell => {
+                    cell = cell !== null ? cell : 'N/A';
+                    tableHtml += `<td>${cell}</td>`;
+                });
+                tableHtml += `</tr>`;
+            });
+            tableHtml += `</tbody></table>`;
+            return tableHtml;
+        }
+    </script>
+</body>
+</html>

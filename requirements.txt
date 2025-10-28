@@ -1,0 +1,11 @@
+Flask==2.3.3
+pymysql==1.1.1
+SQLAlchemy==2.0.36
+pandas==2.3.0
+numpy==2.3.1
+requests==2.31.0
+APScheduler==3.11.0
+pytz==2023.3.post1
+gunicorn==23.0.0
+flask_talisman==1.1.0
+python-dotenv==1.1.1
